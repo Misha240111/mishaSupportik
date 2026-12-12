@@ -370,7 +370,7 @@ function render(){
   
   // ПОЛНАЯ БЛОКИРОВКА ДЛЯ ТЕХ. ПЕРЕРЫВА
   if(state.maintenance && new Date(state.maintenance.until).getTime() > Date.now()) {
-    // Если пользователь не админ — показываем экран перерыва и блокируем всё
+    // Если пользователь не админ (или не залогинен) — показываем экран перерыва
     if(!u || !isAdmin(u)) {
       renderMaintenanceScreen(); 
       return;
@@ -921,7 +921,6 @@ function adminLogs(){
    ============================================================ */
 function renderMaintenanceScreen(){
   const m = state.maintenance;
-  // Время начала перерыва. Если его нет, берем текущее время минус 1 минута для красоты
   const start = m.createdAt ? new Date(m.createdAt).toLocaleString('ru-RU') : 'Неизвестно';
   const end = new Date(m.until).toLocaleString('ru-RU');
 
