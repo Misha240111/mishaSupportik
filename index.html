@@ -147,21 +147,23 @@ function toast(msg, type=''){
    WORKER URL
    ============================================================ */
 const WORKER_KEY = 'ms_worker_url';
-function getWorkerUrl(){ return localStorage.getItem(WORKER_KEY) || ''; }
+const DEFAULT_WORKER = 'https://raspy-lab-6d86.s9531357.workers.dev';
+function getWorkerUrl(){ return localStorage.getItem(WORKER_KEY) || DEFAULT_WORKER; }
 function setWorkerUrl(url){ localStorage.setItem(WORKER_KEY, url.replace(/\/+$/,'')); }
 
 /* ============================================================
-   КОНФИГ JSONBIN
+   КОНФИГ JSONBIN (ДОБАВЛЕНА КОРЗИНА maintenance)
    ============================================================ */
 const BINS = {
- users:       '6b1d9d789ae09061bbaa59c0',
+  users:       '6b1d9d789ae09061bbaa59c0',
   questions:   '6b1d9e2375de94618d56098f',
   suggestions: '6b1d9e499ae09061bbaa5b33',
   appeals:     '6b1d9e7175de94618d560a21',
   news:        '6b1d9eab75de94618d560a7d',
   ranks:       '6b1d9ed875de94618d560ad3',
   logs:        '6b1d9f0175de94618d560b21',
-  siteContent: '6b1d9f399ae09061bbaa5cb6'
+  siteContent: '6b1d9f399ae09061bbaa5cb6',
+  maintenance: '6b1da4a575de94618d5612bb' // НОВАЯ КОРЗИНА
 };
 const MASTER_KEY = '$2a$10$HiERki1Y/1JsgIp/W/kyS.3aybewJlTqN90NbQiaoCwG5cY0OOwje';
 
@@ -211,13 +213,14 @@ const saveNews        = () => binWrite('news',        wrap('news',        state.
 const saveRanks       = () => binWrite('ranks',       wrap('ranks',       state.ranks));
 const saveLogs        = () => binWrite('logs',        wrap('logs',        state.logs));
 const saveSiteContent = () => binWrite('siteContent', state.siteContent);
+const saveMaintenance = () => binWrite('maintenance', { maintenance: state.maintenance });
 
 /* ============================================================
    СОСТОЯНИЕ
    ============================================================ */
 const state = {
   users:[], questions:[], suggestions:[], appeals:[], news:[], ranks:[],
-  siteContent:{}, logs:[], currentUser:null,
+  siteContent:{}, logs:[], maintenance:null, currentUser:null,
   currentTab:'login', adminTab:null, ready:false
 };
 
@@ -281,10 +284,10 @@ const PERMISSIONS = [
 async function loadAll(){
   if(!getWorkerUrl()){ renderSetup(); return; }
   try{
-    const [ru, rq, rs, ra, rn, rr, rsc, rl] = await Promise.all([
+    const [ru, rq, rs, ra, rn, rr, rsc, rl, rm] = await Promise.all([
       binRead('users'), binRead('questions'), binRead('suggestions'),
       binRead('appeals'), binRead('news'), binRead('ranks'),
-      binRead('siteContent'), binRead('logs')
+      binRead('siteContent'), binRead('logs'), binRead('maintenance')
     ]);
     readFailed.users       = !ru.ok;
     readFailed.questions   = !rq.ok;
@@ -294,6 +297,7 @@ async function loadAll(){
     readFailed.ranks       = !rr.ok;
     readFailed.siteContent = !rsc.ok;
     readFailed.logs        = !rl.ok;
+    readFailed.maintenance = !rm.ok;
 
     state.users       = ru.ok  && Array.isArray(ru.data)  ? ru.data  : (ru.ok ? [] : state.users);
     state.questions   = rq.ok  && Array.isArray(rq.data)  ? rq.data  : (rq.ok ? [] : state.questions);
@@ -301,6 +305,8 @@ async function loadAll(){
     state.appeals     = ra.ok  && Array.isArray(ra.data)  ? ra.data  : (ra.ok ? [] : state.appeals);
     state.news        = rn.ok  && Array.isArray(rn.data)  ? rn.data  : (rn.ok ? [] : state.news);
     state.logs        = rl.ok  && Array.isArray(rl.data)  ? rl.data  : (rl.ok ? [] : state.logs);
+    state.maintenance = rm.ok  && rm.data && rm.data.maintenance ? rm.data.maintenance : null;
+    
     state.ranks       = rr.ok ? migrateRanks(rr.data) : JSON.parse(JSON.stringify(DEFAULT_RANKS));
     state.siteContent = (rsc.ok && rsc.data && typeof rsc.data==='object' && !Array.isArray(rsc.data) && Object.keys(rsc.data).length)
       ? rsc.data : JSON.parse(JSON.stringify(DEFAULT_SITE));
@@ -356,91 +362,13 @@ const canBeRestricted = u => !!(u && u.id!=='0');
 const canAssignToRank = rank => !!(rank && rank.assignable !== false && !rank.hidden);
 
 /* ============================================================
-   ЭКРАН НАСТРОЙКИ WORKER
-   ============================================================ */
-function renderSetup(){
-  $('#app').innerHTML = `
-    <div class="container" style="max-width:640px">
-      <div class="card">
-        <h2>Настройка</h2>
-        <p class="muted" style="margin-bottom:14px">
-          Введите URL вашего Cloudflare Worker. Он нужен, чтобы сайт мог сохранять данные в JSONBin
-          (напрямую браузер блокирует такие запросы). Вводится один раз — потом сохранится.
-        </p>
-        <div class="form-row">
-          <label>URL Worker</label>
-          <input id="worker-input" placeholder="https://misha-proxy.что-то.workers.dev">
-        </div>
-        <div class="row" style="display:flex;gap:8px">
-          <button class="btn btn-primary" id="save-worker">Сохранить</button>
-          <button class="btn" id="test-worker">Проверить</button>
-        </div>
-        <p class="muted" style="margin-top:14px">
-          Где взять: создайте Worker на <a href="https://dash.cloudflare.com" target="_blank" style="color:#fff">dash.cloudflare.com</a>
-          (инструкция — в чате). Код Worker'а:
-        </p>
-        <pre style="background:#000;border:1px solid var(--border);border-radius:6px;padding:10px;font-size:11px;overflow:auto;white-space:pre-wrap">${esc(workerCode)}</pre>
-      </div>
-    </div>`;
-  const inp = $('#worker-input');
-  inp.value = localStorage.getItem('ms_worker_draft') || '';
-  inp.oninput = ()=> localStorage.setItem('ms_worker_draft', inp.value);
-  $('#save-worker').onclick = ()=>{
-    const url = inp.value.trim();
-    if(!url || !/^https?:\/\//.test(url)) return toast('Введите URL, начинающийся с https://','error');
-    setWorkerUrl(url);
-    toast('Сохранено, загружаем…','ok');
-    loadAll();
-  };
-  $('#test-worker').onclick = async ()=>{
-    const url = inp.value.trim().replace(/\/+$/,'');
-    if(!url || !/^https?:\/\//.test(url)) return toast('Введите URL','error');
-    try{
-      const r = await fetch(`${url}?url=${encodeURIComponent(DIRECT(BINS.siteContent)+'/latest')}`, {
-        headers: { 'X-Master-Key': MASTER_KEY }
-      });
-      if(r.ok){ toast('Worker работает ✓','ok'); }
-      else toast('Worker ответил '+r.status,'error');
-    }catch(e){ toast('Не достучались до Worker','error'); }
-  };
-}
-
-const workerCode = `export default {
-  async fetch(request) {
-    const cors = {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, PUT, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, X-Master-Key",
-    };
-    if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-    const url = new URL(request.url);
-    const target = url.searchParams.get("url");
-    if (!target) return new Response("missing url", { status: 400, headers: cors });
-    const headers = { "Content-Type": "application/json" };
-    const mk = request.headers.get("X-Master-Key");
-    if (mk) headers["X-Master-Key"] = mk;
-    const res = await fetch(target, {
-      method: request.method,
-      headers,
-      body: (request.method === "PUT" || request.method === "POST") ? await request.text() : undefined,
-    });
-    const body = await res.text();
-    return new Response(body, {
-      status: res.status,
-      headers: { ...cors, "Content-Type": "application/json" },
-    });
-  },
-};`;
-
-/* ============================================================
    РЕНДЕР
    ============================================================ */
 function render(){
   if(!state.ready) return;
   const u = state.currentUser;
   
-  // ТЕХ. ПЕРЕРЫВ
-  if(u && !isAdmin(u) && state.siteContent.maintenance && new Date(state.siteContent.maintenance.until).getTime() > Date.now()) {
+  if(u && !isAdmin(u) && state.maintenance && new Date(state.maintenance.until).getTime() > Date.now()) {
     renderMaintenanceScreen(); return;
   }
   if(u && isPunishmentActive(u.banned)){ renderBanScreen(); return; }
@@ -757,7 +685,7 @@ function viewAdmin(){
     { id:'users',       label:'Пользователи',   perm:'ban' },
     { id:'news',        label:'Новости',        perm:'publishNews' },
     { id:'info',        label:'Изменение инфо', perm:'changeInfo' },
-    { id:'maintenance', label:'Тех. перерыв',   perm:'changeInfo' }, // ДОБАВЛЕНО
+    { id:'maintenance', label:'Тех. перерыв',   perm:'changeInfo' },
     { id:'ranks',       label:'Ранги',          perm:'changeRanks' },
     { id:'assign',      label:'Назначение',     perm:'assignAdmins' },
     { id:'logs',        label:'Логи',           perm:null, mainOnly:true }
@@ -781,16 +709,15 @@ function renderAdminContent(tab){
   if(tab==='users')       return adminUsers();
   if(tab==='news')        return adminNews();
   if(tab==='info')        return adminInfo();
-  if(tab==='maintenance') return adminMaintenance(); // ДОБАВЛЕНО
+  if(tab==='maintenance') return adminMaintenance();
   if(tab==='ranks')       return adminRanks();
   if(tab==='assign')      return adminAssign();
   if(tab==='logs')        return adminLogs();
   return '';
 }
 
-// ФУНКЦИЯ ДЛЯ ТЕХ. ПЕРЕРЫВА
 function adminMaintenance(){
-  const m = state.siteContent.maintenance;
+  const m = state.maintenance;
   const active = m && new Date(m.until).getTime() > Date.now();
   return `
     <h3>Технический перерыв</h3>
@@ -987,7 +914,7 @@ function adminLogs(){
    ЭКРАНЫ БЛОКИРОВОК
    ============================================================ */
 function renderMaintenanceScreen(){
-  const m = state.siteContent.maintenance;
+  const m = state.maintenance;
   $('#app').innerHTML = `
     <div class="container">
       <div class="ban-screen">
@@ -1237,15 +1164,14 @@ function bindEvents(){
   function bindRemoveFaq(){ $$('[data-remove-faq]').forEach(b=> b.onclick = ()=> b.closest('[data-faq-row]').remove()); }
   bindRemoveFaq();
 
-  // Обработка формы ТЕХ. ПЕРЕРЫВА
   const fm = $('#form-maintenance');
   if(fm) fm.onsubmit = async (e)=>{
     e.preventDefault();
     const until = fm.until.value, reason = fm.reason.value.trim();
     if(!until || !reason) return toast('Заполните поля','error');
-    state.siteContent.maintenance = { until:new Date(until).toISOString(), reason };
-    const ok = await saveSiteContent();
-    if(!ok) return toast('Не удалось включить перерыв','error');
+    state.maintenance = { until:new Date(until).toISOString(), reason };
+    const ok = await saveMaintenance();
+    if(!ok){ state.maintenance = null; return toast('Не удалось включить перерыв','error'); }
     await addLog('maintenance', `Включен до ${until}: ${reason}`);
     toast('Тех. перерыв включен','ok');
     render();
@@ -1253,8 +1179,8 @@ function bindEvents(){
   const em = $('#end-maintenance');
   if(em) em.onclick = async ()=>{
     if(!confirm('Завершить технический перерыв?')) return;
-    delete state.siteContent.maintenance;
-    const ok = await saveSiteContent();
+    state.maintenance = null;
+    const ok = await saveMaintenance();
     if(!ok) return toast('Не удалось завершить перерыв','error');
     await addLog('maintenance', 'Завершен');
     toast('Перерыв завершен','ok');
