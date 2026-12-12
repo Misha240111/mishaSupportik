@@ -152,7 +152,7 @@ function getWorkerUrl(){ return localStorage.getItem(WORKER_KEY) || DEFAULT_WORK
 function setWorkerUrl(url){ localStorage.setItem(WORKER_KEY, url.replace(/\/+$/,'')); }
 
 /* ============================================================
-   КОНФИГ JSONBIN (ДОБАВЛЕНА КОРЗИНА maintenance)
+   КОНФИГ JSONBIN (НОВЫЙ КЛЮЧ)
    ============================================================ */
 const BINS = {
   users:       '6b1d9d789ae09061bbaa59c0',
@@ -163,7 +163,7 @@ const BINS = {
   ranks:       '6b1d9ed875de94618d560ad3',
   logs:        '6b1d9f0175de94618d560b21',
   siteContent: '6b1d9f399ae09061bbaa5cb6',
-  maintenance: '6b1da4a575de94618d5612bb' // НОВАЯ КОРЗИНА
+  maintenance: '6b1da4a575de94618d5612bb'
 };
 const MASTER_KEY = '$2a$10$HiERki1Y/1JsgIp/W/kyS.3aybewJlTqN90NbQiaoCwG5cY0OOwje';
 
@@ -368,9 +368,15 @@ function render(){
   if(!state.ready) return;
   const u = state.currentUser;
   
-  if(u && !isAdmin(u) && state.maintenance && new Date(state.maintenance.until).getTime() > Date.now()) {
-    renderMaintenanceScreen(); return;
+  // ПОЛНАЯ БЛОКИРОВКА ДЛЯ ТЕХ. ПЕРЕРЫВА
+  if(state.maintenance && new Date(state.maintenance.until).getTime() > Date.now()) {
+    // Если пользователь не админ — показываем экран перерыва и блокируем всё
+    if(!u || !isAdmin(u)) {
+      renderMaintenanceScreen(); 
+      return;
+    }
   }
+
   if(u && isPunishmentActive(u.banned)){ renderBanScreen(); return; }
 
   renderHeader();
@@ -721,7 +727,7 @@ function adminMaintenance(){
   const active = m && new Date(m.until).getTime() > Date.now();
   return `
     <h3>Технический перерыв</h3>
-    <p class="muted" style="margin-bottom:20px">На время перерыва сайт будет доступен только администрации.</p>
+    <p class="muted" style="margin-bottom:20px">На время перерыва сайт будет недоступен для всех, кроме администрации.</p>
     ${active ? `
       <div class="warn-box">
         <b>Перерыв активен!</b><br>
@@ -915,22 +921,31 @@ function adminLogs(){
    ============================================================ */
 function renderMaintenanceScreen(){
   const m = state.maintenance;
-  $('#app').innerHTML = `
-    <div class="container">
-      <div class="ban-screen">
-        <div class="card" style="text-align:center; padding:40px;">
-          <h1 style="font-size:32px; margin-bottom:20px;">🛠️ Технический перерыв</h1>
-          <p style="font-size:18px; margin-bottom:20px;">Сайт временно недоступен.</p>
-          <div style="background:rgba(255,185,59,.1); border:1px solid var(--warn); border-radius:8px; padding:20px; text-align:left; margin-bottom:20px;">
-            <div style="margin-bottom:10px;"><strong>Причина:</strong> ${esc(m.reason)}</div>
-            <div><strong>До:</strong> ${fmtDate(m.until)}</div>
+  // Время начала перерыва. Если его нет, берем текущее время минус 1 минута для красоты
+  const start = m.createdAt ? new Date(m.createdAt).toLocaleString('ru-RU') : 'Неизвестно';
+  const end = new Date(m.until).toLocaleString('ru-RU');
+
+  document.body.innerHTML = `
+    <div style="position:fixed; inset:0; background:#000; z-index:999999; display:flex; align-items:center; justify-content:center; padding:20px; color:#fff; font-family:ui-monospace,monospace;">
+      <div style="background:#0a0a0a; border:1px solid #262626; border-radius:12px; max-width:600px; width:100%; padding:40px; text-align:center;">
+        <h1 style="font-size:32px; margin-bottom:20px; font-weight:800;">🛠️ Технический перерыв</h1>
+        <p style="font-size:16px; color:#9a9a9a; margin-bottom:30px;">Сайт временно недоступен. Пожалуйста, зайдите позже.</p>
+        
+        <div style="background:rgba(255,185,59,.1); border:1px solid #ffb93b; border-radius:8px; padding:20px; text-align:left; margin-bottom:30px;">
+          <div style="margin-bottom:10px; display:flex; justify-content:space-between;">
+            <span style="color:#9a9a9a;">Начало:</span> <b>${start}</b>
           </div>
-          <p class="muted">Пожалуйста, зайдите позже.</p>
-          <button class="btn btn-sm" id="btn-logout-maint" style="margin-top:20px">Выйти</button>
+          <div style="margin-bottom:10px; display:flex; justify-content:space-between;">
+            <span style="color:#9a9a9a;">Конец:</span> <b>${end}</b>
+          </div>
+          <div style="display:flex; justify-content:space-between;">
+            <span style="color:#9a9a9a;">Причина:</span> <b>${esc(m.reason)}</b>
+          </div>
         </div>
+        
+        <button onclick="location.reload()" style="background:#fff; color:#000; border:none; padding:10px 20px; border-radius:6px; font-weight:700; cursor:pointer; font-family:inherit;">Обновить страницу</button>
       </div>
     </div>`;
-  $('#btn-logout-maint').onclick = ()=>{ localStorage.removeItem('ms_user_id'); state.currentUser=null; state.currentTab='login'; render(); };
 }
 
 function renderBanScreen(){
@@ -1169,7 +1184,7 @@ function bindEvents(){
     e.preventDefault();
     const until = fm.until.value, reason = fm.reason.value.trim();
     if(!until || !reason) return toast('Заполните поля','error');
-    state.maintenance = { until:new Date(until).toISOString(), reason };
+    state.maintenance = { until:new Date(until).toISOString(), reason, createdAt: nowISO() };
     const ok = await saveMaintenance();
     if(!ok){ state.maintenance = null; return toast('Не удалось включить перерыв','error'); }
     await addLog('maintenance', `Включен до ${until}: ${reason}`);
